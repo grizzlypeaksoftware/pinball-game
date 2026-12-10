@@ -23,6 +23,12 @@ const COL = {
   green: '#8cff4a',
   violet: '#c56bff',
   orange: '#ff6a3d',
+  // Chrome rails are drawn as three passes: a dropped shadow, the metal
+  // body, then a specular line offset up-left. That reads as a tube rather
+  // than a flat stroke, which is most of what makes a real table look real.
+  metalDark: '#141c38',
+  metalMid: '#64789f',
+  metalLit: '#e4edff',
 };
 
 /** Deterministic pseudo-random so the starfield never shimmers. */
@@ -90,6 +96,7 @@ export class Renderer {
     this.drawSpace(ctx);
     this.drawFloor(ctx);
     this.drawPaint(ctx);
+    this.drawOrnaments(ctx);
     this.drawWalls(ctx);
     this.drawLabels(ctx);
     this.bgDirty = false;
@@ -97,11 +104,16 @@ export class Renderer {
 
   drawSpace(ctx) {
     const r = rng(20250409);
-    // Nebula washes behind the playfield.
+
+    // Layered nebula washes. More of them, in more hues, so the backdrop
+    // has depth instead of one flat glow.
     for (const [x, y, rad, c] of [
-      [DOME.x, DOME.y - 60, 420, 'rgba(70,40,150,0.45)'],
-      [90, 620, 320, 'rgba(20,70,140,0.35)'],
-      [430, 760, 300, 'rgba(120,30,90,0.3)'],
+      [DOME.x, DOME.y - 80, 460, 'rgba(84,42,168,0.50)'],
+      [DOME.x + 40, 180, 300, 'rgba(40,120,210,0.30)'],
+      [80, 600, 340, 'rgba(22,76,150,0.34)'],
+      [450, 740, 320, 'rgba(136,28,104,0.30)'],
+      [240, 900, 300, 'rgba(60,20,120,0.34)'],
+      [500, 380, 240, 'rgba(180,70,40,0.16)'],
     ]) {
       const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
       g.addColorStop(0, c);
@@ -109,47 +121,171 @@ export class Renderer {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, TABLE_W, TABLE_H);
     }
-    for (let i = 0; i < 260; i++) {
+
+    // A faint galaxy band running across the backdrop.
+    ctx.save();
+    ctx.translate(TABLE_W / 2, 520);
+    ctx.rotate(-0.5);
+    const band = ctx.createLinearGradient(0, -120, 0, 120);
+    band.addColorStop(0, 'rgba(0,0,0,0)');
+    band.addColorStop(0.5, 'rgba(150,180,255,0.07)');
+    band.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(-500, -120, 1000, 240);
+    ctx.restore();
+
+    // Starfield, with a handful of bright flared stars.
+    for (let i = 0; i < 340; i++) {
       const x = r() * TABLE_W;
       const y = r() * TABLE_H;
       const s = r();
-      ctx.fillStyle = `rgba(255,255,255,${0.15 + s * 0.6})`;
-      ctx.fillRect(x, y, s > 0.9 ? 2 : 1, s > 0.9 ? 2 : 1);
+      if (s > 0.975) {
+        const rad = 2 + r() * 2;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, rad * 4);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)');
+        g.addColorStop(1, 'rgba(160,200,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - rad * 4, y - rad * 4, rad * 8, rad * 8);
+        ctx.strokeStyle = 'rgba(210,230,255,0.5)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x - rad * 3, y);
+        ctx.lineTo(x + rad * 3, y);
+        ctx.moveTo(x, y - rad * 3);
+        ctx.lineTo(x, y + rad * 3);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = `rgba(${200 + s * 55 | 0},${215 + s * 40 | 0},255,${0.14 + s * 0.6})`;
+        ctx.fillRect(x, y, s > 0.9 ? 2 : 1, s > 0.9 ? 2 : 1);
+      }
     }
   }
 
-  drawFloor(ctx) {
-    // The playfield itself: a slightly lighter inlay inside the walls.
-    ctx.save();
+  /** Clip to the playfield outline (dome on top, straight sides below). */
+  playfieldPath(ctx) {
     ctx.beginPath();
     ctx.moveTo(28, DOME.y);
     ctx.arc(DOME.x, DOME.y, DOME.r, Math.PI, 0);
     ctx.lineTo(532, TABLE_H);
     ctx.lineTo(28, TABLE_H);
     ctx.closePath();
-    const g = ctx.createLinearGradient(0, 100, 0, TABLE_H);
-    g.addColorStop(0, COL.floor0);
-    g.addColorStop(0.55, '#070b22');
-    g.addColorStop(1, COL.floor1);
+  }
+
+  /** A lamp insert: the little coloured bulbs a real playfield is covered in. */
+  lamp(ctx, x, y, rad, rgb, bright = 0.9) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad * 4);
+    g.addColorStop(0, `rgba(${rgb},${0.55 * bright})`);
+    g.addColorStop(0.45, `rgba(${rgb},${0.22 * bright})`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
     ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rad * 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Faint grid for that "vector table" feel.
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(120,160,255,0.055)';
+    // Chromed bezel around the bulb.
+    ctx.beginPath();
+    ctx.arc(x, y, rad + 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(16,22,46,0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(176,198,240,0.55)';
     ctx.lineWidth = 1;
-    for (let x = 28; x <= 532; x += 28) {
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    const c = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.45, 0, x, y, rad);
+    c.addColorStop(0, '#ffffff');
+    c.addColorStop(0.4, `rgba(${rgb},1)`);
+    c.addColorStop(1, `rgba(${rgb},0.55)`);
+    ctx.fillStyle = c;
+    ctx.fill();
+  }
+
+  /** Lamps evenly spaced along a straight run. */
+  lampRun(ctx, x1, y1, x2, y2, n, rad, rgb, bright) {
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      this.lamp(ctx, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, rad, rgb, bright);
+    }
+  }
+
+  drawFloor(ctx) {
+    ctx.save();
+    this.playfieldPath(ctx);
+    const g = ctx.createLinearGradient(0, 90, 0, TABLE_H);
+    g.addColorStop(0, '#241d66');
+    g.addColorStop(0.32, '#1b1550');
+    g.addColorStop(0.68, '#120e34');
+    g.addColorStop(1, '#0a0820');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.clip();
+
+    // Radial burst from the dome centre -- painted spokes, very low contrast.
+    ctx.save();
+    ctx.translate(DOME.x, DOME.y);
+    for (let i = 0; i < 36; i++) {
+      ctx.rotate((Math.PI * 2) / 36);
+      ctx.fillStyle = i % 2 ? 'rgba(150,120,255,0.035)' : 'rgba(80,160,255,0.022)';
       ctx.beginPath();
-      ctx.moveTo(x, 80);
-      ctx.lineTo(x, TABLE_H);
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 760, -0.05, 0.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Airbrushed glows under the main features, so the table reads as lit
+    // from within rather than evenly flat.
+    for (const [x, y, rad, c] of [
+      [248, 440, 230, 'rgba(70,200,255,0.11)'],
+      [146, 300, 150, 'rgba(255,120,60,0.10)'],
+      [386, 600, 150, 'rgba(190,100,255,0.10)'],
+      [443, 470, 140, 'rgba(255,200,70,0.08)'],
+      [130, 540, 170, 'rgba(255,190,70,0.07)'],
+      [248, 880, 260, 'rgba(255,60,140,0.10)'],
+    ]) {
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      rg.addColorStop(0, c);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, TABLE_W, TABLE_H);
+    }
+
+    // Painted sweeps: broad ribbons of colour across the playfield.
+    ctx.lineCap = 'round';
+    for (const [col, w, pts] of [
+      ['rgba(120,80,230,0.16)', 74, [[40, 330], [150, 250], [300, 250], [420, 330]]],
+      ['rgba(40,150,230,0.13)', 54, [[60, 700], [160, 560], [330, 540], [440, 650]]],
+      ['rgba(230,60,150,0.12)', 60, [[80, 940], [200, 800], [300, 800], [430, 940]]],
+    ]) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const xc = (pts[i][0] + pts[i + 1][0]) / 2;
+        const yc = (pts[i][1] + pts[i + 1][1]) / 2;
+        ctx.quadraticCurveTo(pts[i][0], pts[i][1], xc, yc);
+      }
       ctx.stroke();
     }
-    for (let y = 88; y <= TABLE_H; y += 28) {
+
+    // Concentric rings echoing the dome.
+    for (let rad = 300; rad < 700; rad += 46) {
+      ctx.strokeStyle = 'rgba(160,190,255,0.045)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(28, y);
-      ctx.lineTo(532, y);
+      ctx.arc(DOME.x, DOME.y, rad, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    // Vignette, to sink the edges.
+    const v = ctx.createRadialGradient(DOME.x, 560, 180, DOME.x, 560, 620);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,0,0.38)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, TABLE_W, TABLE_H);
     ctx.restore();
   }
 
@@ -237,56 +373,159 @@ export class Renderer {
     }
 
     // Big table logo, printed on the playfield behind everything.
+    // Playfield logo, painted on under everything else.
     ctx.save();
-    ctx.globalAlpha = 0.1;
-    ctx.fillStyle = '#9fc4ff';
     ctx.textAlign = 'center';
-    ctx.font = `20px ${PIXEL}`;
-    ctx.fillText('SPACE', 248, 790);
-    ctx.fillText('CADET', 248, 820);
+    ctx.font = `22px ${PIXEL}`;
+    for (const [text, y] of [['SPACE', 788], ['CADET', 820]]) {
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(8,10,30,0.55)';
+      ctx.lineWidth = 7;
+      ctx.strokeText(text, 248, y);
+      const lg = ctx.createLinearGradient(0, y - 16, 0, y + 10);
+      lg.addColorStop(0, 'rgba(190,215,255,0.34)');
+      lg.addColorStop(0.55, 'rgba(120,150,230,0.20)');
+      lg.addColorStop(1, 'rgba(70,90,180,0.12)');
+      ctx.fillStyle = lg;
+      ctx.fillText(text, 248, y);
+      ctx.strokeStyle = 'rgba(200,225,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.strokeText(text, 248, y);
+    }
     ctx.restore();
   }
 
   drawWalls(ctx) {
     const groups = {
-      rail: { col: COL.rail, dark: COL.railDark, w: 9 },
-      dome: { col: COL.dome, dark: '#243a66', w: 9 },
-      guide: { col: '#9ab2e6', dark: '#2b3a63', w: 8 },
+      rail: { w: 9 },
+      dome: { w: 9 },
+      guide: { w: 8 },
     };
+
+    // Three passes per group: dropped shadow, metal body, specular highlight.
     for (const kind of Object.keys(groups)) {
-      const g = groups[kind];
-      const segs = this.table.segments.filter((s) => s.kind === kind);
+      const segs = this.table.segments.filter((x) => x.kind === kind);
       if (!segs.length) continue;
+      const w = groups[kind].w;
+      const trace = (dx, dy) => {
+        ctx.beginPath();
+        for (const sg of segs) {
+          ctx.moveTo(sg.x1 + dx, sg.y1 + dy);
+          ctx.lineTo(sg.x2 + dx, sg.y2 + dy);
+        }
+        ctx.stroke();
+      };
       ctx.lineCap = 'round';
-      ctx.strokeStyle = g.dark;
-      ctx.lineWidth = g.w + 4;
-      ctx.beginPath();
-      for (const s of segs) {
-        ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-      }
-      ctx.stroke();
-      ctx.strokeStyle = g.col;
-      ctx.lineWidth = g.w - 3;
-      ctx.beginPath();
-      for (const s of segs) {
-        ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-      }
-      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = w + 7;
+      trace(1.5, 2.5);
+
+      ctx.strokeStyle = COL.metalDark;
+      ctx.lineWidth = w + 4;
+      trace(0, 0);
+
+      ctx.strokeStyle = COL.metalMid;
+      ctx.lineWidth = w;
+      trace(0, 0);
+
+      ctx.strokeStyle = 'rgba(190,212,255,0.85)';
+      ctx.lineWidth = w * 0.42;
+      trace(-0.6, -1.4);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = w * 0.18;
+      trace(-1, -2.2);
     }
 
-    // Static posts (bumpers and slings are dynamic, so they are skipped).
+    // Posts, as chromed studs.
     for (const c of this.table.circles) {
       if (c.kind !== 'post') continue;
-      ctx.fillStyle = '#1a2446';
+      ctx.beginPath();
+      ctx.arc(c.x + 1, c.y + 2, c.r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fill();
+      const g = ctx.createRadialGradient(c.x - c.r * 0.4, c.y - c.r * 0.5, 0, c.x, c.y, c.r);
+      g.addColorStop(0, '#f2f7ff');
+      g.addColorStop(0.5, '#8ea4ce');
+      g.addColorStop(1, '#232e52');
       ctx.beginPath();
       ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+      ctx.fillStyle = g;
       ctx.fill();
-      ctx.strokeStyle = '#b9ccf5';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#0d1430';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+  }
+
+  /** Lamp inserts and painted ornament, over the floor and under the rails. */
+  drawOrnaments(ctx) {
+    const t = this.table;
+    ctx.save();
+    this.playfieldPath(ctx);
+    ctx.clip();
+
+    // Lamp arc riding the inside of the orbit channel.
+    for (let i = 0; i < 13; i++) {
+      const a = ((194 + (152 * i) / 12) * Math.PI) / 180;
+      this.lamp(ctx, DOME.x + Math.cos(a) * 146, DOME.y + Math.sin(a) * 146, 4.2, '160,120,255', 0.85);
+    }
+
+    // A fan of lamps spread across the lower playfield.
+    for (let i = 0; i < 11; i++) {
+      const a = Math.PI * (0.1 + (0.8 * i) / 10);
+      this.lamp(ctx, 248 - Math.cos(a) * 150, 700 + Math.sin(a) * 40, 4.4, '255,60,140', 0.8);
+    }
+
+    // Lamps lining the inlane and outlane on both sides.
+    for (const flip of [false, true]) {
+      ctx.save();
+      if (flip) {
+        ctx.translate(496, 0);
+        ctx.scale(-1, 1);
+      }
+      this.lampRun(ctx, 56, 826, 70, 924, 3, 4, '255,60,140', 0.85);
+      this.lampRun(ctx, 104, 820, 138, 862, 3, 4, '140,255,74', 0.85);
+      ctx.restore();
+    }
+
+    // Lamps up the orbit lane.
+    this.lampRun(ctx, 452, 540, 452, 432, 4, 4.2, '255,194,58', 0.85);
+
+    // Three lamps in the pocket between the jet bumpers.
+    for (const [x, y] of [[215, 436], [281, 436], [248, 478]]) {
+      this.lamp(ctx, x, y, 4.6, '46,230,255', 0.9);
+    }
+
+    // Arrow inserts, each sitting below a shot and pointing into it.
+    const arrow = (x, y, ang, rgb) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+      const g = ctx.createLinearGradient(0, 15, 0, -16);
+      g.addColorStop(0, `rgba(${rgb},0.15)`);
+      g.addColorStop(1, `rgba(${rgb},0.85)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.lineTo(10, 2);
+      ctx.lineTo(4, 2);
+      ctx.lineTo(4, 15);
+      ctx.lineTo(-4, 15);
+      ctx.lineTo(-4, 2);
+      ctx.lineTo(-10, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${rgb},0.9)`;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+    };
+    arrow(150, 372, 0, '255,106,61');          // up into the black hole
+    arrow(386, 668, -0.3, '197,107,255');      // up into hyperspace
+
+    ctx.restore();
   }
 
   drawLabels(ctx) {
@@ -301,7 +540,7 @@ export class Renderer {
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(-(a - Math.PI / 2));
-      ctx.fillStyle = 'rgba(140,255,74,0.5)';
+      ctx.fillStyle = 'rgba(176,255,130,0.78)';
       ctx.font = `13px ${PIXEL}`;
       ctx.fillText(l.letter, 0, 0);
       ctx.restore();
@@ -390,55 +629,123 @@ export class Renderer {
       ctx.save();
       if (lit > 0.02 && this.quality === 'high') {
         ctx.shadowColor = COL.cyan;
-        ctx.shadowBlur = 26 * lit;
+        ctx.shadowBlur = 30 * lit;
       }
-      // Skirt
+
+      // Skirt, with a segmented chrome ring around it.
+      ctx.beginPath();
+      ctx.arc(b.x, b.y + 2, b.r + 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fill();
+
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      const g = ctx.createRadialGradient(b.x - 6, b.y - 8, 2, b.x, b.y, b.r);
-      g.addColorStop(0, lit > 0.1 ? '#eafcff' : '#3b5aa0');
-      g.addColorStop(0.6, lit > 0.1 ? '#2ee6ff' : '#1d2d5c');
-      g.addColorStop(1, '#0a1230');
+      const g = ctx.createRadialGradient(b.x - 7, b.y - 9, 2, b.x, b.y, b.r);
+      g.addColorStop(0, lit > 0.1 ? '#f4feff' : '#4d6fbd');
+      g.addColorStop(0.55, lit > 0.1 ? '#2ee6ff' : '#223562');
+      g.addColorStop(1, '#070d26');
       ctx.fillStyle = g;
       ctx.fill();
-      ctx.strokeStyle = lit > 0.1 ? '#ffffff' : '#88a6e0';
-      ctx.lineWidth = 3;
-      ctx.stroke();
       ctx.restore();
 
-      // Cap
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r * 0.46, 0, Math.PI * 2);
-      ctx.fillStyle = lit > 0.1 ? '#ffffff' : '#9fc4ff';
-      ctx.fill();
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      for (let i = 0; i < 12; i++) {
+        ctx.rotate((Math.PI * 2) / 12);
+        ctx.strokeStyle = i % 2 ? 'rgba(220,235,255,0.5)' : 'rgba(30,44,86,0.8)';
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r - 1.6, -0.21, 0.21);
+        ctx.stroke();
+      }
+      ctx.restore();
 
-      ctx.fillStyle = lit > 0.1 ? '#06233a' : '#0b1430';
+      ctx.strokeStyle = lit > 0.1 ? '#ffffff' : '#9db7e8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Domed cap.
+      const cr = b.r * 0.5;
+      const cg = ctx.createRadialGradient(b.x - cr * 0.4, b.y - cr * 0.5, 0, b.x, b.y, cr);
+      cg.addColorStop(0, '#ffffff');
+      cg.addColorStop(0.6, lit > 0.1 ? '#bdf4ff' : '#b7cbf0');
+      cg.addColorStop(1, lit > 0.1 ? '#2ea9c8' : '#5c74a8');
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, cr, 0, Math.PI * 2);
+      ctx.fillStyle = cg;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(10,16,40,0.7)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = lit > 0.1 ? '#04283c' : '#101a3c';
       ctx.font = `9px ${PIXEL}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(b.id + 1), b.x, b.y + 1);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.beginPath();
+      ctx.ellipse(b.x - cr * 0.35, b.y - cr * 0.5, cr * 0.3, cr * 0.18, -0.6, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
   drawSlings(ctx, t) {
     for (const s of t.slings) {
+      const pts = [s.a, s.b, s.c];
       ctx.save();
       if (s.flash > 0.02 && this.quality === 'high') {
         ctx.shadowColor = COL.pink;
-        ctx.shadowBlur = 22 * s.flash;
+        ctx.shadowBlur = 26 * s.flash;
       }
-      ctx.beginPath();
-      ctx.moveTo(s.a.x, s.a.y);
-      ctx.lineTo(s.b.x, s.b.y);
-      ctx.lineTo(s.c.x, s.c.y);
-      ctx.closePath();
-      ctx.fillStyle = '#17204a';
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        ctx.lineTo(pts[1].x, pts[1].y);
+        ctx.lineTo(pts[2].x, pts[2].y);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      ctx.translate(1.5, 2.5);
+      path();
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fill();
-      ctx.strokeStyle = s.flash > 0.1 ? '#ffffff' : COL.pink;
-      ctx.lineWidth = 4;
+      ctx.restore();
+
+      path();
+      const g = ctx.createLinearGradient(s.a.x, s.a.y, s.b.x, s.b.y);
+      g.addColorStop(0, s.flash > 0.1 ? '#6b2b57' : '#2a2050');
+      g.addColorStop(1, '#141033');
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      // Rubber band over the live face.
       ctx.lineJoin = 'round';
+      ctx.strokeStyle = s.flash > 0.1 ? '#ffffff' : '#ff2e88';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = s.flash > 0.1 ? 'rgba(255,255,255,0.9)' : 'rgba(255,150,200,0.55)';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.restore();
+
+      // Chrome studs at the corners.
+      for (const p of pts) {
+        const sg = ctx.createRadialGradient(p.x - 1.5, p.y - 2, 0, p.x, p.y, 4.6);
+        sg.addColorStop(0, '#ffffff');
+        sg.addColorStop(1, '#4a5f93');
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.6, 0, Math.PI * 2);
+        ctx.fillStyle = sg;
+        ctx.fill();
+        ctx.strokeStyle = '#0d1430';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
     }
   }
 
@@ -556,39 +863,47 @@ export class Renderer {
     for (const f of t.flippers) {
       const tipX = f.px + Math.cos(f.angle) * f.len;
       const tipY = f.py + Math.sin(f.angle) * f.len;
+      const nx = Math.sin(f.angle);
+      const ny = -Math.cos(f.angle);
+      const run = (w, style, ox = 0, oy = 0) => {
+        ctx.strokeStyle = style;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(f.px + ox, f.py + oy);
+        ctx.lineTo(tipX + ox, tipY + oy);
+        ctx.stroke();
+      };
       ctx.save();
       ctx.lineCap = 'round';
-      ctx.strokeStyle = '#22060e';
-      ctx.lineWidth = (f.r + 3) * 2;
-      ctx.beginPath();
-      ctx.moveTo(f.px, f.py);
-      ctx.lineTo(tipX, tipY);
-      ctx.stroke();
 
-      const g = ctx.createLinearGradient(f.px, f.py, tipX, tipY);
-      g.addColorStop(0, '#ff6a7f');
-      g.addColorStop(0.5, '#ff2e55');
-      g.addColorStop(1, '#b50f33');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = f.r * 2;
-      ctx.beginPath();
-      ctx.moveTo(f.px, f.py);
-      ctx.lineTo(tipX, tipY);
-      ctx.stroke();
+      run((f.r + 4) * 2, 'rgba(0,0,0,0.55)', 1.5, 3);
+      run((f.r + 2.5) * 2, '#2b0712');
 
-      // Highlight along the top edge
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(f.px, f.py - f.r * 0.45);
-      ctx.lineTo(tipX, tipY - f.r * 0.45);
-      ctx.stroke();
+      const g = ctx.createLinearGradient(f.px + nx * f.r, f.py + ny * f.r, f.px - nx * f.r, f.py - ny * f.r);
+      g.addColorStop(0, '#ff93a4');
+      g.addColorStop(0.35, '#ff2e55');
+      g.addColorStop(1, '#8d0a26');
+      run(f.r * 2, g);
 
-      // Pivot
-      ctx.beginPath();
-      ctx.arc(f.px, f.py, 5, 0, Math.PI * 2);
-      ctx.fillStyle = '#d7e3ff';
-      ctx.fill();
+      // Bevel along the top edge and a painted inlay stripe.
+      run(f.r * 0.5, 'rgba(255,255,255,0.72)', nx * f.r * 0.52, ny * f.r * 0.52);
+      run(f.r * 0.32, 'rgba(255,220,230,0.5)', -nx * f.r * 0.15, -ny * f.r * 0.15);
+      run(f.r * 0.42, 'rgba(70,0,20,0.3)', -nx * f.r * 0.66, -ny * f.r * 0.66);
+
+      // Chromed pivot only -- a cap on the tip as well made the flipper read
+      // as a ball stuck on a stick.
+      for (const [cx, cy, cr] of [[f.px, f.py, 5.5]]) {
+        const pg = ctx.createRadialGradient(cx - cr * 0.4, cy - cr * 0.5, 0, cx, cy, cr);
+        pg.addColorStop(0, '#ffffff');
+        pg.addColorStop(1, '#5d7099');
+        ctx.beginPath();
+        ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+        ctx.fillStyle = pg;
+        ctx.fill();
+        ctx.strokeStyle = '#141b38';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
